@@ -14,20 +14,30 @@ and manual MC2000 commands.
 
 ## Set up on Windows
 
-Python 3.10 or newer is recommended.
+Install Python 3.10+ and Git for Windows. For automatic updates, clone the repo
+with Git (a downloaded ZIP can only run locally).
 
-For a one-click launch, double-click **Launch MC2000.bat**. On its first run,
-the launcher creates the virtual environment and installs the dependencies
-automatically. Later launches open the UI directly without a console window.
+1. Double-click **Launch MC2000.bat**. It creates a local Python environment,
+   checks for updates, installs dependencies and opens the controller.
+2. In Start, search for **MC2000 Chopper Control**, right-click it and choose
+   **Pin to taskbar**. The shortcut uses the chopper wheel icon.
+3. Click the pinned icon for subsequent launches. An open window stays on its
+   current version until you exit and launch again.
 
-The equivalent PowerShell commands are:
+Both launchers fetch `origin/main` and fast-forward a clean `main` checkout.
+They never reset local work or switch branches. If Git is unavailable, the
+network fails or the checkout has local changes, the app uses local code.
+Check **Command log** for the update result or `.venv/launcher.log` for startup
+errors. Keep the clone in place so the shortcut can find it.
+
+To run the local code without automatic updates, use PowerShell:
 
 ```powershell
 .\setup.ps1
 .\run.ps1
 ```
 
-`setup.ps1` creates `.venv` and installs PySide6 and pyserial. The environment
+`setup.ps1` creates `.venv` and installs PySide6, pyserial and pywin32. The environment
 is ignored by Git, so it will not be included when the project is pushed.
 
 If PowerShell's execution policy blocks local scripts, use:

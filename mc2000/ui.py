@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import traceback
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QFont
+from PySide6.QtGui import QCloseEvent, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -36,6 +38,9 @@ from PySide6.QtWidgets import (
 from serial.tools import list_ports
 
 from .controller import BLADE_MAP, MC2000Controller
+
+APP_ID = "ShiLab.MC2000.ChopperControl"
+ICON_PATH = Path(__file__).resolve().with_name("chopper.ico")
 
 
 class WorkerSignals(QObject):
@@ -76,6 +81,7 @@ class MC2000Window(QMainWindow):
         self._status_values: dict[str, QLabel] = {}
 
         self.setWindowTitle("MC2000 Chopper Control")
+        self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.setMinimumSize(900, 650)
         self.resize(1050, 760)
         self._build_ui()
@@ -576,7 +582,27 @@ class MC2000Window(QMainWindow):
                 "enable": 0,
             }
 
-        self._start_task("Applying settings…", operation, self._after_apply)
+        self._start_task(
+            "Applying settings…", operation, self._after_apply,
+            on_error=self._apply_failed,
+        )
+
+    @Slot(object, str)
+    def _apply_failed(self, error: Exception, trace: str) -> None:
+        if self._closing:
+            return
+        # Earlier writes may have succeeded. Don't keep displaying the old
+        # motor state or infer which settings were accepted.
+        self._clear_status()
+        if self.controller.is_connected:
+            self.refresh_status()
+        self._show_error(
+            RuntimeError(
+                f"{error}\n\nSettings may be partially applied. "
+                "Check device status before continuing."
+            ),
+            trace,
+        )
 
     def _after_apply(self, values: dict[str, int | str]) -> None:
         self._status_values["frequency"].setText(f"{values['freq_Hz']} Hz")
@@ -684,6 +710,7 @@ class MC2000Window(QMainWindow):
         on_success: Callable[[Any], None],
         *,
         priority: int = 0,
+        on_error: Callable[[Exception, str], None] | None = None,
     ) -> None:
         if self._closing:
             return
@@ -692,7 +719,7 @@ class MC2000Window(QMainWindow):
         self._pending_tasks += 1
         self.statusBar().showMessage(description)
         worker.signals.result.connect(on_success)
-        worker.signals.error.connect(self._show_error)
+        worker.signals.error.connect(on_error or self._show_error)
         worker.signals.finished.connect(lambda: self._task_finished(worker))
         self.thread_pool.start(worker, priority)
 
@@ -749,7 +776,23 @@ class MC2000Window(QMainWindow):
 
 
 def main() -> int:
+    update = os.environ.get("MC2000_UPDATE_STATUS")
+    shortcut_error = None
+    if sys.platform == "win32":
+        import ctypes
+
+        # Match the launcher shortcut so Windows groups this app separately
+        # from unrelated pythonw.exe instruments.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        if update:
+            try:
+                from .windows import install_shortcut
+
+                install_shortcut(APP_ID, ICON_PATH)
+            except Exception as exc:
+                shortcut_error = f"Could not update the Start menu shortcut: {exc}"
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
     app.setApplicationName("MC2000 Chopper Control")
     app.setOrganizationName("MC2000")
     app.setStyle("Fusion")
@@ -757,5 +800,10 @@ def main() -> int:
     default_font.setPointSize(10)
     app.setFont(default_font)
     window = MC2000Window()
+    if update:
+        window._log(update)
+        window.statusBar().showMessage(update.splitlines()[0], 15000)
+    if shortcut_error:
+        window._log(shortcut_error)
     window.show()
     return app.exec()

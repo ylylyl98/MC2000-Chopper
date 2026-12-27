@@ -131,6 +131,33 @@ class ControllerTests(unittest.TestCase):
         )
         self.assertEqual(device.state["enable"], "0")
 
+    def test_partial_blade_echo_retries_only_the_query(self) -> None:
+        class PartialEcho(FakeSerial):
+            def write(self, data: bytes) -> int:
+                if data == b"blade?\r" and "blade?" not in self.commands:
+                    self.commands.append("blade?")
+                    self._input.extend(b"bl\r>")
+                    return len(data)
+                return super().write(data)
+
+        controller, device = build_controller(PartialEcho)
+        self.assertEqual(controller.set_blade(2), (2, "MC1F10"))
+        self.assertEqual(
+            device.commands, ["enable=0", "enable?", "blade=2", "blade?", "blade?"]
+        )
+
+    def test_valid_mismatch_is_not_retried(self) -> None:
+        controller, device = build_controller()
+        with self.assertRaisesRegex(MC2000ProtocolError, "read back 2"):
+            controller._verify_int("blade?", 6, "blade")
+        self.assertEqual(device.commands, ["blade?"])
+
+    def test_write_is_not_repeated_on_empty_reply(self) -> None:
+        controller, device = build_controller()
+        with self.assertRaises(MC2000ProtocolError):
+            controller.query_int("enable=0")
+        self.assertEqual(device.commands, ["enable=0"])
+
     def test_settings_and_full_status(self) -> None:
         controller, _device = build_controller()
         controller.set_frequency(433)

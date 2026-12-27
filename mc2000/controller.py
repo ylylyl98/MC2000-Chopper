@@ -171,13 +171,27 @@ class MC2000Controller:
         return lines[0]
 
     def query_int(self, command: str) -> int:
-        value = self.query_value(command)
-        try:
-            return int(value)
-        except ValueError as exc:
-            raise MC2000ProtocolError(
-                f"Expected an integer for {command!r}, received {value!r}."
-            ) from exc
+        # A partial echo (e.g. "bl" for "blade?") can arrive instead of a
+        # number. Retry only a read, never the write that triggered verification.
+        with self._lock:
+            try:
+                return self._read_int_once(command)
+            except MC2000ProtocolError:
+                if not (command.endswith("?") and command[:-1].isalpha()):
+                    raise
+                time.sleep(0.1)
+                return self._read_int_once(command)
+
+    def _read_int_once(self, command: str) -> int:
+        lines = self.command(command)
+        if len(lines) == 1:
+            try:
+                return int(lines[0])
+            except ValueError:
+                pass
+        raise MC2000ProtocolError(
+            f"Expected one integer for {command!r}, received {lines!r}."
+        )
 
     def identify(self) -> str:
         return self.query_value("id?")

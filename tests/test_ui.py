@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -72,6 +73,45 @@ class UITests(unittest.TestCase):
         self.window.toggle_connection()
         self.wait_for_tasks()
         self.assertFalse(self.window.controller.is_connected)
+
+    def test_failed_apply_refreshes_partial_state_without_replaying_writes(self) -> None:
+        self.window.toggle_connection()
+        self.wait_for_tasks()
+        device = self.device
+        assert device is not None
+        device.state.update(enable="1", blade="6", freq="955")
+        self.window.refresh_status()
+        self.wait_for_tasks()
+        self.window.blade_combo.setCurrentIndex(self.window.blade_combo.findData(2))
+        device.commands.clear()
+        original = device.write
+
+        def bad_readback(data: bytes) -> int:
+            if data == b"blade?\r" and device.commands.count("blade?") < 2:
+                device.commands.append("blade?")
+                device._input.extend(b"bl\r>")
+                return len(data)
+            return original(data)
+
+        with patch.object(device, "write", bad_readback), patch.object(
+            self.window, "_show_error"
+        ) as show_error:
+            self.window.apply_settings()
+            self.wait_for_tasks()
+            show_error.assert_called_once()
+            self.assertIn("partially applied", str(show_error.call_args.args[0]))
+
+        self.assertEqual([c for c in device.commands if "=" in c], ["enable=0", "blade=2"])
+        values = self.window._status_values
+        self.assertEqual(values["run_state"].text(), "Stopped")
+        self.assertIn("MC1F10", values["blade"].text())
+        self.assertEqual(values["frequency"].text(), "955 Hz")
+
+    def test_window_icon_has_multiple_sizes(self) -> None:
+        icon = self.window.windowIcon()
+        sizes = {s.width() for s in icon.availableSizes()}
+        self.assertTrue({16, 24, 32, 48, 256}.issubset(sizes), sizes)
+        self.assertFalse(icon.pixmap(24, 24).isNull())
 
     def test_minimum_window_size_keeps_operating_controls_visible(self) -> None:
         self.window.resize(self.window.minimumSize())
